@@ -1,0 +1,398 @@
+/* =============================================================================
+ * 抖音弹幕净化 · content script（ISOLATED world）
+ * -----------------------------------------------------------------------------
+ * 职责：
+ *   1. 读取 chrome.storage 里的关键词规则，编译成匹配器
+ *   2. MutationObserver 盯住 DOM，发现「弹幕节点」后判断是否命中，命中即移除
+ *   3. 统计拦截数、最近命中，节流写回 storage 供 popup 展示
+ *   4. 把规则推给 MAIN world 的 canvas 兜底钩子（以防抖音改回 canvas 渲染）
+ *
+ * 抖音网页端弹幕的事实依据（实测 + 上游模块）：
+ *   - 容器带 class `danmu`
+ *   - 每条弹幕带属性 `data-danmu-id`
+ *   - 文本节点 class 含 `danMuText`
+ *   - 动效是 CSS transform，不是 canvas
+ * ========================================================================== */
+(() => {
+  'use strict';
+
+  const NS = '__DYDF_CONTENT__';
+  if (window[NS]) return;
+  window[NS] = true;
+
+  /* ---------------------------------------------------------------- 默认配置 */
+  const DEFAULTS = {
+    enabled: true,
+    words: [],       // v1.1：[{ v: '词或正则原文', re: false }]
+    keywords: '',    // v1.0 旧字段，仅用于迁移
+    useRegex: false,
+    caseSensitive: false,
+    mode: 'remove', // remove | hide
+    heuristic: true, // 精确选择器失效时，用播放器内的短文本节点兜底
+    debug: false,
+  };
+
+  /* ---------------------------------------------------------------- 选择器 */
+  const DANMU_BOX = [
+    '.danmu',
+    '[class*="danmu-container"]',
+    '[class*="danmuContainer"]',
+    '[class*="danmu-box"]',
+    '[data-e2e*="danmu"]',
+  ].join(',');
+
+  const DANMU_ITEM = [
+    '[data-danmu-id]',
+    '[class*="danmu-item"]',
+    '[class*="danmuItem"]',
+  ].join(',');
+
+  const PLAYER_ROOT = '[class*="isDanmuPlayer"],[class*="videoPlayer"],[class*="newVideoPlayer"]';
+
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE', 'NOSCRIPT', 'TEXTAREA', 'INPUT']);
+
+  /* ---------------------------------------------------------------- 运行时状态 */
+  let cfg = { ...DEFAULTS };
+  let rules = []; // {src, kw?, re?}
+  const stats = { session: 0, hits: [] }; // hits: 最近命中 [{t, k, at}]
+  let flushTimer = 0;
+  let pendingCount = 0;
+  let stateTimer = 0;
+
+  /* ---------------------------------------------------------------- 规则编译 */
+  /** v1.0 的 keywords（多行字符串）-> v1.1 的 words 数组 */
+  function normalizeWords(c) {
+    if (Array.isArray(c.words) && c.words.length) return c.words;
+    const out = [];
+    for (const line of String(c.keywords || "").split("\n")) {
+      const s = line.trim();
+      if (!s || s.startsWith("#")) continue;
+      out.push({ v: s, re: /^re:/.test(s) || /^\/.+\/[a-z]*$/.test(s) || !!c.useRegex });
+    }
+    return out;
+  }
+
+  /** 单条词条 -> {src, kw} 或 {src, re} */
+  function compileEntry(w, caseSensitive, globalRegex) {
+    const v = String((w && w.v) || "").trim();
+    if (!v) return null;
+    const flags = caseSensitive ? "" : "i";
+    if (w.re || globalRegex) {
+      const m = v.match(/^\/(.+)\/([a-z]*)$/);
+      try {
+        if (m) return { src: v, re: new RegExp(m[1], (m[2] || "").replace(/[gy]/g, "") + (caseSensitive ? "" : "i")) };
+        if (v.startsWith("re:")) return { src: v, re: new RegExp(v.slice(3), flags) };
+        return { src: v, re: new RegExp(v, flags) };
+      } catch (_) { /* 非法正则 -> 当普通关键词 */ }
+    }
+    return { src: v, kw: caseSensitive ? v : v.toLowerCase() };
+  }
+
+  function compileRules(words, globalRegex, caseSensitive) {
+    const out = [];
+    for (const w of words) {
+      const r = compileEntry(w, caseSensitive, globalRegex);
+      if (r) out.push(r);
+    }
+    return out;
+  }
+
+  function takeText(el) {
+    // 抖音表情是 <img alt="[xxx]">，textContent 取不到，需要补 alt
+    let t = el.textContent || '';
+    const imgs = el.getElementsByTagName('img');
+    if (imgs.length) {
+      for (let i = 0; i < imgs.length; i++) {
+        const alt = imgs[i].getAttribute('alt');
+        if (alt) t += ' ' + alt;
+      }
+    }
+    return t.replace(/\s+/g, ' ').trim();
+  }
+
+  function matchKeyword(text) {
+    if (!text || !rules.length) return null;
+    const t = cfg.caseSensitive ? text : text.toLowerCase();
+    for (let i = 0; i < rules.length; i++) {
+      const r = rules[i];
+      if (r.kw !== undefined) {
+        if (t.indexOf(r.kw) !== -1) return r.src;
+      } else if (r.re) {
+        r.re.lastIndex = 0;
+        if (r.re.test(text)) return r.src;
+      }
+    }
+    return null;
+  }
+
+  /* ---------------------------------------------------------------- 节点判定 */
+  function isDanmuItem(node) {
+    if (!node || node.nodeType !== 1) return false;
+    return !!(node.matches && node.matches(DANMU_ITEM));
+  }
+
+  /** 把任意落在弹幕层里的节点，上溯到「弹幕容器的直接子级」= 一整条弹幕 */
+  function outerInBox(node) {
+    let box = null;
+    try {
+      box = node.parentElement && node.parentElement.closest(DANMU_BOX);
+    } catch (_) {
+      return null;
+    }
+    if (!box) return null;
+    let top = node;
+    while (top.parentElement && top.parentElement !== box) top = top.parentElement;
+    return top === box ? null : top;
+  }
+
+  /** 兜底：播放器里、绝对定位、短文本、带位移/动画的元素 —— 基本只可能是弹幕 */
+  function looksLikeDanmu(node) {
+    if (!cfg.heuristic) return false;
+    if (SKIP_TAGS.has(node.tagName)) return false;
+    if (!node.textContent || node.textContent.length > 120) return false;
+    let root = null;
+    try {
+      root = node.closest(PLAYER_ROOT);
+    } catch (_) {}
+    if (!root) return false;
+    // 只在「弹幕层」该出现的位置兜底：不能是按钮/链接等交互元素
+    if (node.closest('button,a,input,textarea,select')) return false;
+    let st;
+    try {
+      st = getComputedStyle(node);
+    } catch (_) {
+      return false;
+    }
+    if (st.position !== 'absolute' && st.position !== 'fixed') return false;
+    if (st.visibility === 'hidden' || st.display === 'none') return false;
+    const tr = st.transform;
+    const hasMove = (tr && tr !== 'none') || (st.animationName && st.animationName !== 'none') ||
+      (st.transitionProperty && st.transitionProperty !== 'none');
+    return !!hasMove;
+  }
+
+  function syncState() {
+    try {
+      document.documentElement.setAttribute('data-dydf', JSON.stringify({
+        on: cfg.enabled, rules: rules.length, session: stats.session,
+      }));
+    } catch (_) {}
+  }
+
+  /* ---------------------------------------------------------------- 拦截执行 */
+  function kill(node, keyword) {
+    const text = takeText(node).slice(0, 80);
+    if (cfg.mode === 'hide') {
+      node.style.setProperty('display', 'none', 'important');
+      node.style.setProperty('visibility', 'hidden', 'important');
+      node.setAttribute('data-dydf-blocked', '1');
+    } else {
+      // 先藏后删，避免移除瞬间的重排被看到
+      node.style.setProperty('display', 'none', 'important');
+      const parent = node.parentNode;
+      if (parent) parent.removeChild(node);
+    }
+    pendingCount++;
+    stats.session++;
+    stats.hits.unshift({ t: text, k: keyword, at: Date.now() });
+    if (stats.hits.length > 20) stats.hits.length = 20;
+    if (cfg.debug) console.log('[抖音弹幕净化] 已拦截:', text, '← 命中规则:', keyword);
+    if (!stateTimer) stateTimer = setTimeout(() => { stateTimer = 0; syncState(); }, 200);
+    scheduleFlush();
+  }
+
+  function handleNode(node) {
+    if (node.nodeType !== 1) return;
+    if (SKIP_TAGS.has(node.tagName)) return;
+
+    // 主路径：只要这个节点（或它的祖先）落在弹幕层里，就上溯到「一条弹幕」再判
+    const outer = outerInBox(node);
+    if (outer) {
+      // 弹幕层里也可能有交互控件（举报/删除按钮），别误伤
+      if (outer.closest('button,a,input,textarea,select')) return;
+      const text = takeText(outer);
+      if (text && text.length <= 300) {
+        const kw = matchKeyword(text);
+        if (kw) kill(outer, kw);
+      }
+      return;
+    }
+
+    // 新增的是整个弹幕层（切视频 / 重建）：把已有子节点都过一遍
+    let isBox = false;
+    try { isBox = node.matches(DANMU_BOX); } catch (_) {}
+    if (isBox) {
+      for (const child of [...node.children]) {
+        const kw = matchKeyword(takeText(child));
+        if (kw) kill(child, kw);
+      }
+      return;
+    }
+
+    // 兜底路径：抖音改了容器 class，也还能靠「播放器内 + 绝对定位 + 位移」抓到
+    if (looksLikeDanmu(node)) {
+      const kw = matchKeyword(takeText(node));
+      if (kw) kill(node, kw);
+    }
+  }
+
+  /* ---------------------------------------------------------------- 观察器 */
+  let mo = null;
+
+  function startObserver() {
+    if (mo) return;
+    const root = document.documentElement || document.body;
+    if (!root) {
+      document.addEventListener('DOMContentLoaded', startObserver, { once: true });
+      return;
+    }
+    mo = new MutationObserver((mutations) => {
+      if (!cfg.enabled || !rules.length) return;
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (m.type === 'childList') {
+          const added = m.addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            const n = added[j];
+            if (n.nodeType === 1) handleNode(n);
+          }
+        } else if (m.type === 'characterData') {
+          // 文本后填（少量 React 路径会先插空壳再填字）
+          const p = m.target.parentElement;
+          if (p && (isDanmuItem(p) || isDanmuItem(p.parentElement))) {
+            const host = isDanmuItem(p) ? p : p.parentElement;
+            const kw = matchKeyword(takeText(host));
+            if (kw) kill(host, kw);
+          }
+        }
+      }
+    });
+    mo.observe(root, { childList: true, subtree: true, characterData: true });
+    if (cfg.debug) console.log('[抖音弹幕净化] 观察器已启动，规则数:', rules.length);
+  }
+
+  /* ---------------------------------------------------------------- 统计落盘 */
+  function scheduleFlush() {
+    if (flushTimer) return;
+    flushTimer = setTimeout(flush, 1200);
+  }
+
+  function flush() {
+    flushTimer = 0;
+    if (!pendingCount) return;
+    const n = pendingCount;
+    pendingCount = 0;
+    try {
+      chrome.storage.local.get({ dydf_stats: { total: 0 } }, (data) => {
+        const s = data.dydf_stats || { total: 0 };
+        s.total = (s.total || 0) + n;
+        s.updatedAt = Date.now();
+        chrome.storage.local.set({ dydf_stats: s });
+      });
+      // 图标徽章同步本页累计拦截数
+      chrome.runtime.sendMessage({ __dydf: 'count', n: stats.session });
+    } catch (_) {}
+  }
+
+  /** 页面里可能已经有弹幕（比如脚本晚注入 / 单页应用切视频后） */
+  function sweepExisting() {
+    if (!cfg.enabled || !rules.length) return;
+    let items;
+    try { items = document.querySelectorAll(DANMU_ITEM); } catch (_) { return; }
+    for (let i = items.length - 1; i >= 0; i--) {
+      const kw = matchKeyword(takeText(items[i]));
+      if (kw) kill(items[i], kw);
+    }
+  }
+
+  /* ---------------------------------------------------------------- 定时兜底
+   * 观察器是主路径；这里每 800ms 再扫一遍弹幕层的直接子级，
+   * 兜住「先插空壳、文本后来才填」「React 批量提交绕过 childList」这两种漏网情况。 */
+  let sweepTimer = 0;
+
+  function startSweep() {
+    if (sweepTimer) return;
+    sweepTimer = setInterval(() => {
+      if (!cfg.enabled || !rules.length) return;
+      let boxes;
+      try { boxes = document.querySelectorAll(DANMU_BOX); } catch (_) { return; }
+      for (const box of boxes) {
+        const kids = [...box.children];
+        for (let i = 0; i < kids.length; i++) {
+          const el = kids[i];
+          if (!el.isConnected) continue;
+          const text = takeText(el);
+          if (!text || text.length > 300) continue;
+          const kw = matchKeyword(text);
+          if (kw) kill(el, kw);
+        }
+      }
+    }, 800);
+  }
+
+  /* ---------------------------------------------------------------- 配置同步 */
+  function pushToMainWorld() {
+    // MAIN world 的 canvas 兜底钩子需要同一套规则
+    try {
+      window.postMessage({
+        __dydf: 'rules',
+        enabled: cfg.enabled,
+        cs: cfg.caseSensitive,
+        rules: rules.map((r) => (r.kw !== undefined ? { kw: r.kw } : { pat: r.re.source, flags: r.re.flags })),
+      }, '*');
+    } catch (_) {}
+  }
+
+  function applyConfig(next) {
+    cfg = { ...DEFAULTS, ...(next || {}) };
+    cfg.words = normalizeWords(cfg);
+    rules = cfg.enabled ? compileRules(cfg.words, cfg.useRegex, cfg.caseSensitive) : [];
+    pushToMainWorld();
+    if (cfg.enabled) { startObserver(); startSweep(); }
+    // 给页面留一个可观测状态（也方便排查「到底有没有生效」）
+    syncState();
+    if (cfg.debug) console.log('[抖音弹幕净化] 配置已更新，规则数:', rules.length, cfg);
+  }
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== 'local') return;
+    if (!changes.dydf_config) return;
+    applyConfig(changes.dydf_config.newValue);
+  });
+
+  chrome.storage.local.get({ dydf_config: DEFAULTS }, (data) => {
+    applyConfig(data.dydf_config);
+    // 配置就绪后补扫一次已有节点
+    sweepExisting();
+    setTimeout(sweepExisting, 1500);
+  });
+
+  /* ---------------------------------------------------------------- popup 通信 */
+  // 注意：抖音页面里有一堆同域的隐藏 iframe（x-storage 之类），它们也注入了本脚本。
+  // 只让顶层 frame 应答查询，否则 popup 会拿到某个 iframe 的空统计。
+  chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+    if (!msg || msg.__dydf !== 'query') return;
+    if (window.top !== window) return;
+    reply({
+      ok: true,
+      enabled: cfg.enabled,
+      rules: rules.map((r) => r.src),
+      session: stats.session,
+      hits: stats.hits,
+      url: location.href,
+      // 把「页面里到底有没有弹幕层」也报回去，方便判断为什么没拦截
+      boxCount: document.querySelectorAll(DANMU_BOX).length,
+      itemCount: document.querySelectorAll(DANMU_ITEM).length,
+    });
+    return true;
+  });
+
+  /* ---------------------------------------------------------------- 调试辅助 */
+  // 在 ISOLATED world 暴露（CDP 需切 isolated world 才能看到；主要给 popup 用）
+  window.__DYDF_SCAN = () => ({
+    boxCount: document.querySelectorAll(DANMU_BOX).length,
+    itemCount: document.querySelectorAll(DANMU_ITEM).length,
+    session: stats.session,
+    rules: rules.map((r) => r.src),
+  });
+})();

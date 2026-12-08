@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>抖音弹幕净化</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="hd">
+    <div class="hd-title">
+      <span class="dot" id="statusDot"></span>
+      <strong>抖音弹幕净化</strong>
+      <span class="ver">v1.1</span>
+    </div>
+    <label class="switch" title="总开关">
+      <input type="checkbox" id="enabled" />
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <section class="stat-row">
+    <div class="stat"><b id="sessionCount">0</b><span>本页拦截</span></div>
+    <div class="stat"><b id="totalCount">0</b><span>累计拦截</span></div>
+    <div class="stat"><b id="ruleCount">0</b><span>生效规则</span></div>
+  </section>
+
+  <!-- 添加词条 -->
+  <section class="adder">
+    <div class="add-row">
+      <input id="wordInput" type="text" spellcheck="false"
+             placeholder="输入要屏蔽的词，回车添加" />
+      <button id="btnAdd" class="add-btn" title="添加到屏蔽列表">添加</button>
+    </div>
+    <div class="hint-row">
+      <span id="wordHint">屏蔽列表（0）</span>
+      <span class="hint-tip">支持 <code>re:正则</code> 与 <code>/正则/i</code></span>
+    </div>
+  </section>
+
+  <!-- 词条列表 -->
+  <section class="list-wrap">
+    <ul id="wordList" class="word-list"></ul>
+    <div id="listEmpty" class="list-empty">还没有屏蔽词，上面输入一个试试</div>
+  </section>
+
+  <!-- 选项 -->
+  <section class="opts">
+    <label class="chk"><input type="checkbox" id="caseSensitive" /><span>区分大小写</span></label>
+    <label class="chk"><input type="checkbox" id="heuristic" /><span>兜底识别</span></label>
+    <label class="chk"><input type="radio" name="mode" value="remove" id="modeRemove" /><span>删除</span></label>
+    <label class="chk"><input type="radio" name="mode" value="hide" id="modeHide" /><span>只隐藏</span></label>
+  </section>
+
+  <!-- 诊断 -->
+  <section class="diag">
+    <div class="diag-row">
+      <span>页面诊断</span>
+      <span id="diag" class="diag-val">—</span>
+    </div>
+    <ul id="hits" class="hits"></ul>
+  </section>
+
+  <!-- 批量面板 -->
+  <section id="bulkPanel" class="bulk-panel" hidden>
+    <textarea id="bulkText" spellcheck="false"
+      placeholder="每行一个词，整段粘进来（# 开头为注释，支持 re: 与 /…/）"></textarea>
+    <div class="bulk-actions">
+      <button id="btnBulkCancel" class="mini">取消</button>
+      <button id="btnBulkAdd" class="mini primary">追加到列表</button>
+    </div>
+  </section>
+
+  <footer class="ft">
+    <button class="mini" id="btnBulk">批量</button>
+    <button class="mini" id="btnPreset">预设</button>
+    <button class="mini" id="btnExport">导出</button>
+    <button class="mini" id="btnImport">导入</button>
+    <button class="mini danger" id="btnClear">清空</button>
+    <span class="saved" id="saved">已保存</span>
+    <input type="file" id="fileInput" accept=".json" hidden />
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

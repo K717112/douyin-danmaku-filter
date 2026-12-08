@@ -1,0 +1,11 @@
+# 打包产物
+dist/
+*.zip
+*.crx
+*.pem
+
+# 本地调试残留
+.profile-*/
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,139 @@
+/* 抖音弹幕净化 · popup 样式（深色，紧凑，B 站风） */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 400px;
+  background: #16181d; color: #e6e8eb;
+  font: 13px/1.5 "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+}
+body { padding: 12px 12px 8px; max-height: 600px; overflow-y: auto; }
+body::-webkit-scrollbar { width: 8px; }
+body::-webkit-scrollbar-thumb { background: #2f353d; border-radius: 4px; }
+
+/* header */
+.hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.hd-title { display: flex; align-items: center; gap: 7px; font-size: 14px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #555; box-shadow: 0 0 0 3px rgba(255,255,255,.04); }
+.dot.on { background: #2fd07a; box-shadow: 0 0 8px rgba(47,208,122,.7); }
+.dot.off { background: #6b6f76; }
+.ver { color: #6b7280; font-size: 11px; font-weight: 400; }
+
+/* 开关 */
+.switch { position: relative; width: 42px; height: 22px; display: inline-block; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider {
+  position: absolute; inset: 0; cursor: pointer; border-radius: 22px;
+  background: #34383f; transition: background .18s;
+}
+.slider::before {
+  content: ""; position: absolute; height: 16px; width: 16px; left: 3px; top: 3px;
+  border-radius: 50%; background: #cfd3d8; transition: transform .18s;
+}
+.switch input:checked + .slider { background: #2fd07a; }
+.switch input:checked + .slider::before { transform: translateX(20px); background: #fff; }
+
+/* 统计 */
+.stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.stat {
+  background: #1e2127; border: 1px solid #2a2f36; border-radius: 8px;
+  padding: 7px 6px; text-align: center;
+}
+.stat b { display: block; font-size: 17px; color: #4fc3f7; font-variant-numeric: tabular-nums; }
+.stat span { color: #8b929c; font-size: 11px; }
+
+/* 添加区 */
+.adder { margin-bottom: 8px; }
+.add-row { display: flex; gap: 6px; }
+#wordInput {
+  flex: 1; min-width: 0;
+  background: #0f1115; color: #e6e8eb; border: 1px solid #2a2f36; border-radius: 8px;
+  padding: 8px 10px; font: 13px/1.4 "Microsoft YaHei", system-ui, sans-serif;
+  outline: none; transition: border-color .15s;
+}
+#wordInput:focus { border-color: #2fd07a88; }
+#wordInput::placeholder { color: #565d66; }
+.add-btn {
+  background: #2fd07a; color: #08120c; border: 0; border-radius: 8px;
+  padding: 0 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: filter .15s;
+}
+.add-btn:hover { filter: brightness(1.1); }
+.add-btn:active { transform: translateY(1px); }
+
+.hint-row { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; }
+#wordHint { color: #9aa1ab; font-size: 12px; }
+.hint-tip { color: #5f6670; font-size: 11px; }
+.hint-tip code { background: #23272e; padding: 0 3px; border-radius: 3px; color: #8fd3b6; }
+
+/* 词条列表 */
+.list-wrap { position: relative; margin-bottom: 10px; }
+.word-list {
+  list-style: none; margin: 0; padding: 0;
+  max-height: 176px; overflow-y: auto;
+  border: 1px solid #23272e; border-radius: 8px; background: #12141a;
+}
+.word-list::-webkit-scrollbar { width: 8px; }
+.word-list::-webkit-scrollbar-thumb { background: #2f353d; border-radius: 4px; }
+.word-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; border-bottom: 1px solid #1c1f25;
+  cursor: default;
+}
+.word-item:last-child { border-bottom: 0; }
+.word-item:hover { background: #1a1e25; }
+.word-item .badge {
+  flex: none; font-size: 10px; line-height: 1.5; padding: 0 5px; border-radius: 4px;
+  background: #3a2a2f; color: #ff9e94; letter-spacing: .5px;
+}
+.word-item .txt {
+  flex: 1; min-width: 0; color: #d7dbe0; font-size: 12.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.word-item .del {
+  flex: none; width: 20px; height: 20px; line-height: 18px; text-align: center;
+  border-radius: 5px; border: 1px solid transparent; color: #6b727c;
+  background: transparent; cursor: pointer; font-size: 14px; padding: 0;
+}
+.word-item .del:hover { background: #3a2224; border-color: #5c3034; color: #ff8a80; }
+.list-empty {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: #565d66; font-size: 12px; pointer-events: none;
+}
+.list-empty[hidden] { display: none; }   /* 别让 flex 覆盖掉 hidden 的默认 display:none */
+
+/* 选项 */
+.opts { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.chk { display: inline-flex; align-items: center; gap: 4px; color: #a8b0ba; font-size: 12px; cursor: pointer; }
+.chk input { accent-color: #2fd07a; }
+
+/* 诊断 */
+.diag { border-top: 1px solid #23272e; padding-top: 9px; }
+.diag-row { display: flex; justify-content: space-between; color: #8b929c; font-size: 12px; }
+.diag-val { color: #c9ced6; font-family: Consolas, monospace; font-size: 11px; }
+.hits { list-style: none; margin: 6px 0 0; padding: 0; max-height: 62px; overflow: auto; }
+.hits li {
+  font-size: 11px; color: #7f8791; padding: 2px 0; border-bottom: 1px dashed #23272e;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.hits li em { color: #ff8a80; font-style: normal; }
+
+/* 批量面板 */
+.bulk-panel { margin: 8px 0; padding: 9px; border: 1px solid #2a2f36; border-radius: 8px; background: #12141a; }
+.bulk-panel textarea {
+  width: 100%; height: 110px; resize: vertical;
+  background: #0f1115; color: #e6e8eb; border: 1px solid #2a2f36; border-radius: 6px;
+  padding: 8px; font: 12px/1.6 Consolas, "Courier New", monospace; outline: none;
+}
+.bulk-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+
+/* footer */
+.ft { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding-top: 9px; border-top: 1px solid #23272e; }
+.mini {
+  background: #23272e; color: #c9ced6; border: 1px solid #2f353d; border-radius: 6px;
+  padding: 4px 9px; font-size: 12px; cursor: pointer; transition: all .15s;
+}
+.mini:hover { background: #2c323a; border-color: #3a414a; }
+.mini.primary { background: #2fd07a; color: #08120c; border-color: #2fd07a; font-weight: 600; }
+.mini.primary:hover { filter: brightness(1.1); background: #2fd07a; }
+.mini.danger:hover { background: #3a2224; border-color: #5c3034; color: #ff8a80; }
+.saved { margin-left: auto; color: #2fd07a; font-size: 11px; opacity: 0; transition: opacity .25s; }
+.saved.show { opacity: 1; }
