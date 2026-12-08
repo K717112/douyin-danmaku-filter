@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "抖音弹幕净化 · 关键词屏蔽",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "给抖音网页端（www.douyin.com）补上 B 站式的关键词弹幕屏蔽：普通关键词 / 正则 / 表达式，实时生效，带拦截统计与规则导入导出。",
   "minimum_chrome_version": "111",
   "permissions": [

@@ -97,10 +97,34 @@
     return out;
   }
 
+  /** 互动区（点赞数 / 举报 / 操作按钮）里的文字不算弹幕内容 */
+  const UI_TEXT_SEL = '[class*="reportIcon"],[class*="likeIcon"],[class*="danmuAction"],[class*="actionBar"],[class*="ActionItem"]';
+
+  /**
+   * 取一条弹幕的正文。
+   * 抖音真实结构：<div class="…"><div class="danMuText">正文</div><div class="_ANe3QwI">
+   *   <div class="… likeIcon">3</div><div class="… reportIcon">举报</div></div></div>
+   * 直接取整条 textContent 会把「3举报」也算进去，所以优先只取 .danMuText。
+   */
   function takeText(el) {
+    const body = el.querySelector && el.querySelector('.danMuText');
+    const scope = body || el;
+    let t;
+    if (body) {
+      t = body.textContent || '';
+    } else {
+      // 结构变了：逐文本节点累加，跳过互动区
+      t = '';
+      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
+      let n;
+      while ((n = walker.nextNode())) {
+        const par = n.parentElement;
+        if (par && par.closest && par.closest(UI_TEXT_SEL)) continue;
+        t += n.nodeValue || '';
+      }
+    }
     // 抖音表情是 <img alt="[xxx]">，textContent 取不到，需要补 alt
-    let t = el.textContent || '';
-    const imgs = el.getElementsByTagName('img');
+    const imgs = scope.getElementsByTagName('img');
     if (imgs.length) {
       for (let i = 0; i < imgs.length; i++) {
         const alt = imgs[i].getAttribute('alt');
