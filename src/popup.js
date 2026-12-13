@@ -24,6 +24,7 @@ const els = {
   hits: $('hits'), diag: $('diag'), dot: $('statusDot'), saved: $('saved'),
   bulkPanel: $('bulkPanel'), bulkText: $('bulkText'),
   emojiPanel: $('emojiPanel'), emojiList: $('emojiList'), ver: $('ver'),
+  emojiEmpty: $('emojiEmpty'), emojiTitle: $('emojiTitle'), btnScanEmoji: $('btnScanEmoji'),
 };
 
 let cfg = { ...DEFAULTS };
@@ -116,6 +117,14 @@ function removeWord(i) {
 }
 
 /* ------------------------------------------------------------ 与页面通信 */
+function activeDouyinTab(cb) {
+  chrome.tabs.query({}, (tabs) => {
+    const list = tabs || [];
+    const dy = list.filter((t) => t.url && /douyin\.com/.test(t.url));
+    cb(dy.find((t) => t.active) || dy[0] || null);
+  });
+}
+
 function refreshTab() {
   chrome.tabs.query({}, (tabs) => {
     const list = tabs || [];
@@ -133,7 +142,8 @@ function refreshTab() {
       els.session.textContent = res.session ?? 0;
       els.diag.textContent = `弹幕层 ${res.boxCount} · 条目 ${res.itemCount}`;
       renderHits(res.hits || []);
-      renderEmojis(res.emojis || []);
+      pageEmojis = res.emojis || [];
+      renderEmojis();
     });
   });
 }
@@ -148,22 +158,29 @@ function renderHits(hits) {
 }
 
 /* ------------------------------------------------------------ 图片表情面板 */
-let lastEmojis = [];
+let libEmojis = [];   // 本地表情库（dydf_emoji_lib）
+let pageEmojis = [];  // 当前页面上出现过的
 
-function renderEmojis(list) {
-  lastEmojis = list;
-  if (!list.length) {
-    els.emojiPanel.hidden = true;
-    els.emojiList.innerHTML = '';
-    return;
+function mergedEmojis() {
+  const m = new Map();
+  for (const e of libEmojis) m.set(e.id, { id: e.id, src: e.src, count: e.count || 0 });
+  for (const e of pageEmojis) {
+    const old = m.get(e.id);
+    m.set(e.id, { id: e.id, src: e.src || (old && old.src) || '', count: (e.count || 0) + ((old && old.count) || 0) });
   }
-  els.emojiPanel.hidden = false;
+  return [...m.values()].sort((a, b) => b.count - a.count);
+}
+
+function renderEmojis() {
+  const list = mergedEmojis();
   const have = new Set((cfg.words || []).map((w) => w.v));
+  els.emojiTitle.textContent = `图片表情（库 ${libEmojis.length} · 本页 ${pageEmojis.length}）`;
+  els.emojiEmpty.hidden = list.length > 0;
   els.emojiList.innerHTML = list.map((e) => {
     const added = have.has('[表情:' + e.id + ']');
     return '<div class="emoji-cell' + (added ? ' added' : '') + '" data-emoji="' + esc(e.id) +
-      '" title="[表情:' + esc(e.id) + '] · 出现 ' + e.count + ' 次">' +
-      '<img src="' + esc(e.src) + '" alt="" referrerpolicy="no-referrer" />' +
+      '" title="[表情:' + esc(e.id) + ']' + (e.count ? ' · 出现 ' + e.count + ' 次' : '') + '">' +
+      '<img src="' + esc(e.src) + '" alt="" referrerpolicy="no-referrer" loading="lazy" />' +
       '<span>' + esc(e.id.slice(0, 4)) + '</span></div>';
   }).join('');
 }
@@ -176,6 +193,40 @@ els.emojiList.addEventListener('click', (ev) => {
     els.saved.classList.add('show');
     setTimeout(() => els.saved.classList.remove('show'), 900);
   }
+});
+
+/* 抓取表情库：让页面去打开自己的表情面板，把 img 全收下来 */
+els.btnScanEmoji.addEventListener('click', () => {
+  els.btnScanEmoji.disabled = true;
+  els.btnScanEmoji.textContent = '抓取中…';
+  activeDouyinTab((tab) => {
+    if (!tab) {
+      els.btnScanEmoji.disabled = false;
+      els.btnScanEmoji.textContent = '抓取';
+      els.emojiTitle.textContent = '图片表情（先打开一个抖音视频页）';
+      return;
+    }
+    chrome.tabs.sendMessage(tab.id, { __dydf: 'scanEmoji' }, (res) => {
+      els.btnScanEmoji.disabled = false;
+      els.btnScanEmoji.textContent = '抓取';
+      if (chrome.runtime.lastError || !res || !res.ok) {
+        els.emojiTitle.textContent = '图片表情（抓取失败，刷新抖音页再试）';
+        return;
+      }
+      const lib = (res.list || []).map((e) => ({ id: e.id, src: e.src, count: e.count }));
+      if (!lib.length) {
+        els.emojiTitle.textContent = '图片表情（没抓到，先在页面里打开一次表情面板）';
+        return;
+      }
+      // 合并进已有库
+      const m = new Map(libEmojis.map((e) => [e.id, e]));
+      for (const e of lib) m.set(e.id, e);
+      libEmojis = [...m.values()];
+      chrome.storage.local.set({ dydf_emoji_lib: libEmojis });
+      renderEmojis();
+      els.emojiTitle.textContent = `图片表情（库 ${libEmojis.length}）`;
+    });
+  });
 });
 
 function refreshTotal() {
@@ -312,6 +363,8 @@ chrome.storage.onChanged.addListener((ch, area) => {
 });
 
 els.ver.textContent = 'v' + chrome.runtime.getManifest().version;
+
+chrome.storage.local.get({ dydf_emoji_lib: [] }, (d) => { libEmojis = d.dydf_emoji_lib || []; renderEmojis(); });
 
 readConfig((c) => {
   fill(c);

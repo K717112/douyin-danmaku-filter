@@ -162,3 +162,7 @@ body::-webkit-scrollbar-thumb { background: #2f353d; border-radius: 4px; }
   content: "已加"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   font-size: 10px; color: #2fd07a; background: rgba(18,20,26,.72);
 }
+
+.emoji-empty { color: #565d66; font-size: 11px; line-height: 1.6; padding: 6px 0 2px; }
+.emoji-panel .hint-tip { display: inline-flex; align-items: center; gap: 6px; }
+.emoji-panel .mini { padding: 2px 8px; font-size: 11px; }

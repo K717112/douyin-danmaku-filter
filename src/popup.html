@@ -60,13 +60,19 @@
     <ul id="hits" class="hits"></ul>
   </section>
 
-  <!-- 图片表情（页面上出现过才显示） -->
-  <section class="emoji-panel" id="emojiPanel" hidden>
+  <!-- 图片表情库 -->
+  <section class="emoji-panel" id="emojiPanel">
     <div class="hint-row">
-      <span>页面上的图片表情</span>
-      <span class="hint-tip">点一下加入屏蔽</span>
+      <span id="emojiTitle">图片表情</span>
+      <span class="hint-tip">
+        <button class="mini" id="btnScanEmoji" title="打开抖音表情面板并把全部表情存到本地">抓取</button>
+        点一下加入屏蔽
+      </span>
     </div>
     <div id="emojiList" class="emoji-list"></div>
+    <div id="emojiEmpty" class="emoji-empty">
+      还没有表情库 —— 在抖音视频页打开弹幕输入框旁的表情面板，再点上面的「抓取」
+    </div>
   </section>
 
   <!-- 批量面板 -->

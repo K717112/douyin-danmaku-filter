@@ -149,7 +149,9 @@
     const p = u.split('?')[0];
     const last = p.substring(p.lastIndexOf('/') + 1);
     if (!last) return '';
-    return last.replace(/\.[a-z0-9]+$/i, '').slice(0, 8).toLowerCase();
+    const id = last.replace(/\.[a-z0-9]+$/i, '').slice(0, 8).toLowerCase();
+    // 只接受 8 位纯字母数字：过滤掉 tos-cn-i-… 这类「目录名被当文件名」的杂项
+    return /^[0-9a-z]{8}$/.test(id) ? id : '';
   }
 
   /** 记住一个表情（最多 60 个，避免无限增长） */
@@ -457,11 +459,96 @@
     setTimeout(sweepExisting, 1500);
   });
 
+
+  /* ---------------------------------------------------------------- 表情库抓取
+   * 抖音弹幕输入框旁有自己的表情面板。打开它，DOM 里就是一排 <img>，
+   * 取图片地址末段 hash 前 8 位当作表情 ID，攒成一份本地表情库，
+   * 之后不用等某条弹幕出现，也能直接从面板里挑要屏蔽的表情。 */
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  /** 找弹幕输入框旁边那个表情按钮（结构改了就靠 aria/title/svg 兜底） */
+  function findEmojiButton() {
+    const cands = [];
+    const push = (el, score) => { if (el && el.click) cands.push({ el, score }); };
+
+    // 1) aria / title 含「表情」
+    for (const el of document.querySelectorAll('[aria-label],[title]')) {
+      const t = (el.getAttribute('aria-label') || '') + (el.getAttribute('title') || '');
+      if (/表情|emoji/i.test(t)) push(el, 10);
+    }
+    // 2) class 含 emoji
+    for (const el of document.querySelectorAll('[class*="emoji"],[class*="Emoji"]')) {
+      if (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' || el.tagName === 'DIV') push(el, 6);
+    }
+    // 3) 弹幕输入框附近、use[href*=emoji] 的父级
+    const inp = document.querySelector('input[placeholder*="弹幕"],textarea[placeholder*="弹幕"],input[placeholder*="友好"]');
+    if (inp) {
+      let box = inp.parentElement;
+      for (let i = 0; i < 4 && box; i++) {
+        for (const svg of box.querySelectorAll('svg')) {
+          const useHref = svg.querySelector('use') && (svg.querySelector('use').getAttribute('href') || svg.querySelector('use').getAttribute('xlink:href') || '');
+          if (/emoji|smile|face/i.test(useHref)) push(svg.parentElement || svg, 8);
+        }
+        box = box.parentElement;
+      }
+    }
+    cands.sort((a, b) => b.score - a.score);
+    return cands.length ? cands[0].el : null;
+  }
+
+  /** 收集页面上「像表情」的图片：douyinpic 域名 + 12~64px + 有尺寸 */
+  function collectEmojiImgs() {
+    const out = new Map();
+    const imgs = document.querySelectorAll('img');
+    for (let i = 0; i < imgs.length; i++) {
+      const im = imgs[i];
+      const src = im.currentSrc || im.src || '';
+      if (!src || src.indexOf('douyinpic') === -1) continue;
+      const id = emojiId(im);
+      if (!id) continue;
+      let r;
+      try { r = im.getBoundingClientRect(); } catch (_) { continue; }
+      const w = r.width || im.naturalWidth;
+      const h = r.height || im.naturalHeight;
+      if (w < 10 || w > 72 || h < 10 || h > 72) continue;
+      if (out.has(id)) out.get(id).count++;
+      else out.set(id, { id, src, count: 1 });
+    }
+    return [...out.values()];
+  }
+
+  /** 打开表情面板 → 扫码 → 关回去 */
+  async function scanEmojiLibrary() {
+    let btn = findEmojiButton();
+    let clicked = false;
+    if (btn) {
+      try { btn.click(); clicked = true; } catch (_) {}
+      await sleep(450);
+    }
+    let list = collectEmojiImgs();
+    // 面板可能分了多页：再点几次「展开更多 / 下翻」
+    if (list.length === 0) {
+      // 兜底：直接搜所有 douyinpic 小图（不依赖按钮）
+      list = collectEmojiImgs();
+    }
+    if (clicked && btn.isConnected) {
+      try { btn.click(); } catch (_) {}  // 关掉面板，恢复原状
+    }
+    return { ok: true, clicked, count: list.length, list: list.sort((a, b) => b.count - a.count).slice(0, 200) };
+  }
+
   /* ---------------------------------------------------------------- popup 通信 */
   // 注意：抖音页面里有一堆同域的隐藏 iframe（x-storage 之类），它们也注入了本脚本。
   // 只让顶层 frame 应答查询，否则 popup 会拿到某个 iframe 的空统计。
   chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-    if (!msg || msg.__dydf !== 'query') return;
+    if (!msg) return;
+    if (msg.__dydf === 'scanEmoji') {
+      if (window.top !== window) return;
+      scanEmojiLibrary().then(reply, (e) => reply({ ok: false, error: String(e && e.message || e) }));
+      return true;
+    }
+    if (msg.__dydf !== 'query') return;
     if (window.top !== window) return;
     reply({
       ok: true,
