@@ -10,7 +10,7 @@
     <div class="hd-title">
       <span class="dot" id="statusDot"></span>
       <strong>抖音弹幕净化</strong>
-      <span class="ver">v1.1</span>
+      <span class="ver" id="ver"></span>
     </div>
     <label class="switch" title="总开关">
       <input type="checkbox" id="enabled" />
@@ -58,6 +58,15 @@
       <span id="diag" class="diag-val">—</span>
     </div>
     <ul id="hits" class="hits"></ul>
+  </section>
+
+  <!-- 图片表情（页面上出现过才显示） -->
+  <section class="emoji-panel" id="emojiPanel" hidden>
+    <div class="hint-row">
+      <span>页面上的图片表情</span>
+      <span class="hint-tip">点一下加入屏蔽</span>
+    </div>
+    <div id="emojiList" class="emoji-list"></div>
   </section>
 
   <!-- 批量面板 -->

@@ -23,6 +23,7 @@ const els = {
   session: $('sessionCount'), total: $('totalCount'), rules: $('ruleCount'),
   hits: $('hits'), diag: $('diag'), dot: $('statusDot'), saved: $('saved'),
   bulkPanel: $('bulkPanel'), bulkText: $('bulkText'),
+  emojiPanel: $('emojiPanel'), emojiList: $('emojiList'), ver: $('ver'),
 };
 
 let cfg = { ...DEFAULTS };
@@ -132,6 +133,7 @@ function refreshTab() {
       els.session.textContent = res.session ?? 0;
       els.diag.textContent = `弹幕层 ${res.boxCount} · 条目 ${res.itemCount}`;
       renderHits(res.hits || []);
+      renderEmojis(res.emojis || []);
     });
   });
 }
@@ -144,6 +146,37 @@ function renderHits(hits) {
   els.hits.innerHTML = hits.slice(0, 8).map((h) =>
     `<li><em>${esc(h.k)}</em> ← ${esc(h.t)}</li>`).join('');
 }
+
+/* ------------------------------------------------------------ 图片表情面板 */
+let lastEmojis = [];
+
+function renderEmojis(list) {
+  lastEmojis = list;
+  if (!list.length) {
+    els.emojiPanel.hidden = true;
+    els.emojiList.innerHTML = '';
+    return;
+  }
+  els.emojiPanel.hidden = false;
+  const have = new Set((cfg.words || []).map((w) => w.v));
+  els.emojiList.innerHTML = list.map((e) => {
+    const added = have.has('[表情:' + e.id + ']');
+    return '<div class="emoji-cell' + (added ? ' added' : '') + '" data-emoji="' + esc(e.id) +
+      '" title="[表情:' + esc(e.id) + '] · 出现 ' + e.count + ' 次">' +
+      '<img src="' + esc(e.src) + '" alt="" referrerpolicy="no-referrer" />' +
+      '<span>' + esc(e.id.slice(0, 4)) + '</span></div>';
+  }).join('');
+}
+
+els.emojiList.addEventListener('click', (ev) => {
+  const cell = ev.target.closest('[data-emoji]');
+  if (!cell || cell.classList.contains('added')) return;
+  if (addWord('[表情:' + cell.dataset.emoji + ']')) {
+    cell.classList.add('added');
+    els.saved.classList.add('show');
+    setTimeout(() => els.saved.classList.remove('show'), 900);
+  }
+});
 
 function refreshTotal() {
   chrome.storage.local.get({ dydf_stats: { total: 0 } }, (d) => {
@@ -277,6 +310,8 @@ chrome.storage.onChanged.addListener((ch, area) => {
   if (document.activeElement === els.wordInput) return;
   fill(ch.dydf_config.newValue || {});
 });
+
+els.ver.textContent = 'v' + chrome.runtime.getManifest().version;
 
 readConfig((c) => {
   fill(c);

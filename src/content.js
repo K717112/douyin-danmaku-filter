@@ -79,6 +79,8 @@
       : s.replace(/[\uFE0F\uFE0E]/g, '');
   }
 
+  const escapeRe = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
   /** 编译正则：优先带 u 标志（\p{…} 这类写法需要），失败再退回不带 u */
   function mkRe(pat, baseFlags) {
     if (baseFlags.indexOf('u') === -1) {
@@ -106,6 +108,12 @@
       if (re) return { src: v, re };
       /* 非法正则 -> 当普通关键词 */
     }
+    // 普通关键词里写了 [表情]：当「任意图片表情」处理（[表情] 或 [表情:abcd1234] 都算）
+    if (v.indexOf(IMG_PH) !== -1) {
+      const pat = v.split(IMG_PH).map(escapeRe).join('\\[表情[^\\]]*\\]');
+      const re = mkRe(pat, flags);
+      if (re) return { src: v, re };
+    }
     return { src: v, kw: stripVS(caseSensitive ? v : v.toLowerCase()) };
   }
 
@@ -127,32 +135,69 @@
    *   <div class="… likeIcon">3</div><div class="… reportIcon">举报</div></div></div>
    * 直接取整条 textContent 会把「3举报」也算进去，所以优先只取 .danMuText。
    */
+  /* 抖音图片表情：<img> 没有 alt，统一映射成占位符；带 ID 才能区分是哪一个表情 */
+  const IMG_PH = '[表情]';
+
+  /** 收集页面上出现过的图片表情（供面板点选） */
+  const emojiSeen = new Map(); // id -> { src, count }
+
+  /** 从图片地址里取表情 ID：路径最后一段（hash）的前 8 位 */
+  function emojiId(img) {
+    let u = '';
+    try { u = img.currentSrc || img.src || ''; } catch (_) { return ''; }
+    if (!u) return '';
+    const p = u.split('?')[0];
+    const last = p.substring(p.lastIndexOf('/') + 1);
+    if (!last) return '';
+    return last.replace(/\.[a-z0-9]+$/i, '').slice(0, 8).toLowerCase();
+  }
+
+  /** 记住一个表情（最多 60 个，避免无限增长） */
+  function noteEmoji(img) {
+    const id = emojiId(img);
+    if (!id) return IMG_PH;
+    const rec = emojiSeen.get(id);
+    if (rec) {
+      rec.count++;
+      if (!rec.src) { try { rec.src = img.src || ''; } catch (_) {} }
+    } else if (emojiSeen.size < 60) {
+      let src = '';
+      try { src = img.src || ''; } catch (_) {}
+      emojiSeen.set(id, { src, count: 1 });
+    }
+    return '[表情:' + id + ']';
+  }
+
+  /**
+   * 取一条弹幕的正文。
+   * 抖音的真实结构：<div class="danMuText"><span>文案</span><img src="…"><img></div>
+   *   - 系统输入法打的 emoji 是文本字符（😂 = U+1F602）
+   *   - 抖音表情面板发的是 <img>，没有 alt、没有字符
+   * 所以按子节点顺序拼接：文本取 nodeValue，图片取 alt 或 [表情]；
+   * 同时跳过同级互动区（likeIcon 的点赞数、reportIcon 的「举报」）。
+   */
   function takeText(el) {
     const body = el.querySelector && el.querySelector('.danMuText');
     const scope = body || el;
-    let t;
-    if (body) {
-      t = body.textContent || '';
-    } else {
-      // 结构变了：逐文本节点累加，跳过互动区
-      t = '';
-      const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null);
-      let n;
-      while ((n = walker.nextNode())) {
-        const par = n.parentElement;
-        if (par && par.closest && par.closest(UI_TEXT_SEL)) continue;
-        t += n.nodeValue || '';
+    const out = [];
+    const walk = (node, depth) => {
+      if (depth > 8) return;
+      const kids = node.childNodes;
+      for (let i = 0; i < kids.length; i++) {
+        const n = kids[i];
+        if (n.nodeType === 3) { out.push(n.nodeValue || ''); continue; }
+        if (n.nodeType !== 1) continue;
+        if (n.tagName === 'IMG') {
+          const alt = n.getAttribute('alt');
+          out.push(alt ? alt : noteEmoji(n));
+          continue;
+        }
+        if (n.closest && n.closest(UI_TEXT_SEL)) continue;
+        walk(n, depth + 1);
       }
-    }
-    // 抖音表情是 <img alt="[xxx]">，textContent 取不到，需要补 alt
-    const imgs = scope.getElementsByTagName('img');
-    if (imgs.length) {
-      for (let i = 0; i < imgs.length; i++) {
-        const alt = imgs[i].getAttribute('alt');
-        if (alt) t += ' ' + alt;
-      }
-    }
-    return t.replace(/\s+/g, ' ').trim();
+    };
+    walk(scope, 0);
+    return out.join('').replace(/\s+/g, ' ').trim();
   }
 
   function matchKeyword(text) {
@@ -428,6 +473,11 @@
       // 把「页面里到底有没有弹幕层」也报回去，方便判断为什么没拦截
       boxCount: document.querySelectorAll(DANMU_BOX).length,
       itemCount: document.querySelectorAll(DANMU_ITEM).length,
+      // 页面上见过的图片表情（popup 里点一下就能加入屏蔽）
+      emojis: [...emojiSeen.entries()]
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 40)
+        .map(([id, v]) => ({ id, src: v.src, count: v.count })),
     });
     return true;
   });
