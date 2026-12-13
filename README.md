@@ -28,6 +28,7 @@
 | 区分大小写 / 兜底识别 | 兜底识别 = 用「播放器内 + 绝对定位 + 位移动画」猜弹幕节点（防抖音改 class 名） |
 | 删除 / 只隐藏 | 删除更彻底；隐藏保留占位（调试用） |
 | 页面诊断 | 当前页识别到几个弹幕层 / 几条弹幕，排查「为什么没拦」 |
+| 图片表情 | 内置 214 个抖音表情，点一下就把 `[表情:ID]` 加进屏蔽；「抓取」可补新表情，「导出」可备份 |
 | 批量 | 整段粘贴多行文本，一次追加进列表（`#` 开头是注释） |
 
 **词条的三种写法**：
@@ -119,6 +120,8 @@ re:\p{Extended_Pictographic} # 含任意系统 emoji 的弹幕（正则自动加
 3. **启发式兜底**：容器 class 被改名时，用「播放器内 + `position:absolute` + 有 `transform`/`animation` + 短文本」认弹幕。
 4. **canvas 兜底**：万一改回 canvas 渲染，MAIN world 里 hook 了 `fillText`/`strokeText`，命中直接不绘制。
 
+**表情识别**：抖音的 emoji 有两种 —— 输入法打的是文本字符（`😂` = `U+1F602`），表情面板发的是 `<img>`（没有 alt、没有字符）。后者按图片地址末段 hash 取前 8 位当 ID，内部记成 `[表情:e4f0c864]`，所以既能用 `[表情]` 一把全拦，也能只挑某一个。214 个表情的图片已随扩展打包（`emoji/`），不依赖 CDN 签名。
+
 `MutationObserver` 回调是微任务，在渲染那一帧之前跑完，所以是**先移除再上屏**，肉眼看不到闪烁。
 
 ## 五、实测记录（本机 Edge 158.0.4370.61）
@@ -157,7 +160,9 @@ manifest.json          MV3 清单
 src/content.js         主逻辑（观察器 + 匹配 + 统计）
 src/main-hook.js       MAIN world 钩子（canvas 兜底 + 调试探针）
 src/background.js      默认配置 + 图标徽章计数
-src/popup.html/css/js  控制面板（列表式词条）
+src/popup.html/css/js  控制面板（列表式词条 + 表情墙）
+src/builtin-emoji.js   内置表情清单（214 个）
+emoji/                 表情图片（213 webp + 1 png，随扩展打包，不走外链）
 icons/                 16 / 48 / 128 图标
 ```
 
