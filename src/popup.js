@@ -230,9 +230,19 @@ els.btnScanEmoji.addEventListener('click', () => {
         els.emojiTitle.textContent = '图片表情（没抓到，先在页面里打开一次表情面板）';
         return;
       }
-      // 合并进已有库
+      // 合并进已有库：内置图片优先（外链签名会过期），其它用新抓到的
       const m = new Map(libEmojis.map((e) => [e.id, e]));
-      for (const e of lib) m.set(e.id, e);
+      let added = 0;
+      for (const e of lib) {
+        const old = m.get(e.id);
+        if (!old) added++;
+        m.set(e.id, {
+          id: e.id,
+          src: old && old.builtin ? old.src : e.src,
+          count: e.count,
+          builtin: !!(old && old.builtin),
+        });
+      }
       libEmojis = [...m.values()];
       chrome.storage.local.set({ dydf_emoji_lib: libEmojis });
       renderEmojis();
@@ -376,7 +386,20 @@ chrome.storage.onChanged.addListener((ch, area) => {
 
 els.ver.textContent = 'v' + chrome.runtime.getManifest().version;
 
-chrome.storage.local.get({ dydf_emoji_lib: [] }, (d) => { libEmojis = d.dydf_emoji_lib || []; renderEmojis(); });
+/* 表情库：优先用已存的；没有就用内置的 214 个（图片已随扩展打包，不依赖外链） */
+chrome.storage.local.get({ dydf_emoji_lib: [] }, (d) => {
+  libEmojis = d.dydf_emoji_lib || [];
+  if (!libEmojis.length && Array.isArray(window.__DYDF_EMOJI_LIB)) {
+    libEmojis = window.__DYDF_EMOJI_LIB.map((e) => ({
+      id: e.id,
+      src: e.file ? chrome.runtime.getURL(e.file) : (e.src || ''),
+      count: 0,
+      builtin: !!e.file,
+    }));
+    chrome.storage.local.set({ dydf_emoji_lib: libEmojis });
+  }
+  renderEmojis();
+});
 
 readConfig((c) => {
   fill(c);

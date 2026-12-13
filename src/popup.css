@@ -141,8 +141,8 @@ body::-webkit-scrollbar-thumb { background: #2f353d; border-radius: 4px; }
 /* 图片表情面板 */
 .emoji-panel { margin-top: 10px; border-top: 1px solid #23272e; padding-top: 9px; }
 .emoji-list {
-  display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px;
-  margin-top: 6px; max-height: 126px; overflow-y: auto;
+  display: grid; grid-template-columns: repeat(10, 1fr); gap: 5px;
+  margin-top: 6px; max-height: 208px; overflow-y: auto;
 }
 .emoji-list::-webkit-scrollbar { width: 8px; }
 .emoji-list::-webkit-scrollbar-thumb { background: #2f353d; border-radius: 4px; }
