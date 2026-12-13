@@ -72,6 +72,22 @@
     return out;
   }
 
+  /** 去掉 emoji 变体选择符：输入法给的 😂️(U+FE0F) 与弹幕里的 😂 才能对得上 */
+  function stripVS(s) {
+    return s.indexOf('\uFE0F') === -1 && s.indexOf('\uFE0E') === -1
+      ? s
+      : s.replace(/[\uFE0F\uFE0E]/g, '');
+  }
+
+  /** 编译正则：优先带 u 标志（\p{…} 这类写法需要），失败再退回不带 u */
+  function mkRe(pat, baseFlags) {
+    if (baseFlags.indexOf('u') === -1) {
+      try { return new RegExp(pat, baseFlags + 'u'); } catch (_) {}
+    }
+    try { return new RegExp(pat, baseFlags); } catch (_) {}
+    return null;
+  }
+
   /** 单条词条 -> {src, kw} 或 {src, re} */
   function compileEntry(w, caseSensitive, globalRegex) {
     const v = String((w && w.v) || "").trim();
@@ -79,13 +95,18 @@
     const flags = caseSensitive ? "" : "i";
     if (w.re || globalRegex) {
       const m = v.match(/^\/(.+)\/([a-z]*)$/);
-      try {
-        if (m) return { src: v, re: new RegExp(m[1], (m[2] || "").replace(/[gy]/g, "") + (caseSensitive ? "" : "i")) };
-        if (v.startsWith("re:")) return { src: v, re: new RegExp(v.slice(3), flags) };
-        return { src: v, re: new RegExp(v, flags) };
-      } catch (_) { /* 非法正则 -> 当普通关键词 */ }
+      let re = null;
+      if (m) {
+        re = mkRe(m[1], (m[2] || "").replace(/[gy]/g, "") + (caseSensitive ? "" : "i"));
+      } else if (v.startsWith("re:")) {
+        re = mkRe(v.slice(3), flags);
+      } else {
+        re = mkRe(v, flags);
+      }
+      if (re) return { src: v, re };
+      /* 非法正则 -> 当普通关键词 */
     }
-    return { src: v, kw: caseSensitive ? v : v.toLowerCase() };
+    return { src: v, kw: stripVS(caseSensitive ? v : v.toLowerCase()) };
   }
 
   function compileRules(words, globalRegex, caseSensitive) {
@@ -136,14 +157,14 @@
 
   function matchKeyword(text) {
     if (!text || !rules.length) return null;
-    const t = cfg.caseSensitive ? text : text.toLowerCase();
+    const t = stripVS(cfg.caseSensitive ? text : text.toLowerCase());
     for (let i = 0; i < rules.length; i++) {
       const r = rules[i];
       if (r.kw !== undefined) {
         if (t.indexOf(r.kw) !== -1) return r.src;
       } else if (r.re) {
         r.re.lastIndex = 0;
-        if (r.re.test(text)) return r.src;
+        if (r.re.test(text) || (t !== text && r.re.test(t))) return r.src;
       }
     }
     return null;

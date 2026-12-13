@@ -32,9 +32,13 @@
     }
   }
 
+  function stripVS(s) {
+    return s.indexOf('️') === -1 && s.indexOf('︎') === -1 ? s : s.replace(/[️︎]/g, '');
+  }
+
   function blocked(text) {
     if (!enabled || !rules.length) return false;
-    const t = caseSensitive ? text : text.toLowerCase();
+    const t = stripVS(caseSensitive ? text : text.toLowerCase());
     for (let i = 0; i < rules.length; i++) {
       const r = rules[i];
       if (r.kw !== undefined) {
