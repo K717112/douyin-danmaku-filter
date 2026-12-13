@@ -25,6 +25,7 @@ const els = {
   bulkPanel: $('bulkPanel'), bulkText: $('bulkText'),
   emojiPanel: $('emojiPanel'), emojiList: $('emojiList'), ver: $('ver'),
   emojiEmpty: $('emojiEmpty'), emojiTitle: $('emojiTitle'), btnScanEmoji: $('btnScanEmoji'),
+  btnExportEmoji: $('btnExportEmoji'),
 };
 
 let cfg = { ...DEFAULTS };
@@ -193,6 +194,17 @@ els.emojiList.addEventListener('click', (ev) => {
     els.saved.classList.add('show');
     setTimeout(() => els.saved.classList.remove('show'), 900);
   }
+});
+
+/* 导出本地表情库 */
+els.btnExportEmoji.addEventListener('click', () => {
+  if (!libEmojis.length) return;
+  const blob = new Blob([JSON.stringify({ version: 1, count: libEmojis.length, list: libEmojis }, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'douyin-emoji-lib.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 });
 
 /* 抓取表情库：让页面去打开自己的表情面板，把 img 全收下来 */

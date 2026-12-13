@@ -497,45 +497,131 @@
     return cands.length ? cands[0].el : null;
   }
 
-  /** 收集页面上「像表情」的图片：douyinpic 域名 + 12~64px + 有尺寸 */
-  function collectEmojiImgs() {
+  /** 是不是「像表情」的图片：douyinpic 域名 + 12~64px */
+  function isEmojiImg(im) {
+    const src = im.currentSrc || im.src || '';
+    if (!src || src.indexOf('douyinpic') === -1) return false;
+    if (!emojiId(im)) return false;
+    let r;
+    try { r = im.getBoundingClientRect(); } catch (_) { return false; }
+    const w = r.width || im.naturalWidth;
+    const h = r.height || im.naturalHeight;
+    return w >= 12 && w <= 64 && h >= 12 && h <= 64;
+  }
+
+  /** 收集表情图片；scope 给了就只在其内部找 */
+  function collectEmojiImgs(scope) {
     const out = new Map();
-    const imgs = document.querySelectorAll('img');
+    const root = scope || document;
+    const imgs = root.querySelectorAll('img');
     for (let i = 0; i < imgs.length; i++) {
       const im = imgs[i];
-      const src = im.currentSrc || im.src || '';
-      if (!src || src.indexOf('douyinpic') === -1) continue;
+      if (!isEmojiImg(im)) continue;
       const id = emojiId(im);
-      if (!id) continue;
-      let r;
-      try { r = im.getBoundingClientRect(); } catch (_) { continue; }
-      const w = r.width || im.naturalWidth;
-      const h = r.height || im.naturalHeight;
-      if (w < 10 || w > 72 || h < 10 || h > 72) continue;
+      const src = im.currentSrc || im.src || '';
       if (out.has(id)) out.get(id).count++;
       else out.set(id, { id, src, count: 1 });
     }
     return [...out.values()];
   }
 
-  /** 打开表情面板 → 扫码 → 关回去 */
+  /** 从「一堆小表情图」反推它们的公共容器，用来锁定表情面板本身 */
+  function findEmojiPanel() {
+    let best = null;
+    const boxes = document.querySelectorAll('div,ul,section,dl');
+    for (let i = 0; i < boxes.length; i++) {
+      const el = boxes[i];
+      const imgs = el.querySelectorAll('img');
+      if (imgs.length < 5 || imgs.length > 300) continue;
+      let small = 0;
+      for (let j = 0; j < imgs.length && j < 60; j++) if (isEmojiImg(imgs[j])) small++;
+      if (small < 5) continue;
+      // 面板一般是浮层
+      let st;
+      try { st = getComputedStyle(el); } catch (_) { continue; }
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 100 || r.height < 60) continue;
+      const score = small * 10 + (st.position !== 'static' ? 30 : 0) + (/emoji|Emoji|smile/i.test(String(el.className)) ? 50 : 0);
+      if (!best || score > best.score) best = { el, score, small };
+    }
+    return best ? best.el : null;
+  }
+
+  /** 模拟 hover：抖音的表情面板是悬停展开、移出即收，不能只靠 click() */
+  function fireHover(el) {
+    let r;
+    try { r = el.getBoundingClientRect(); } catch (_) { r = { left: 0, top: 0, width: 1, height: 1 }; }
+    const base = {
+      bubbles: true, cancelable: true, view: window, button: 0,
+      clientX: Math.round(r.left + r.width / 2),
+      clientY: Math.round(r.top + r.height / 2),
+      screenX: Math.round(r.left + r.width / 2),
+      screenY: Math.round(r.top + r.height / 2),
+    };
+    const fire = (Ctor, type, bubbles) => {
+      try { el.dispatchEvent(new Ctor(type, { ...base, bubbles })); } catch (_) {}
+    };
+    if (window.PointerEvent) {
+      fire(PointerEvent, 'pointerover', true);
+      fire(PointerEvent, 'pointerenter', false);
+      fire(PointerEvent, 'pointermove', true);
+    }
+    fire(MouseEvent, 'mouseover', true);
+    fire(MouseEvent, 'mouseenter', false);
+    fire(MouseEvent, 'mousemove', true);
+    if (el.focus) { try { el.focus(); } catch (_) {} }
+  }
+
+  /** 打开表情面板 → 多次扫描（覆盖懒加载/动画）→ 关回去 */
   async function scanEmojiLibrary() {
-    let btn = findEmojiButton();
-    let clicked = false;
+    const btn = findEmojiButton();
+    const before = new Set(collectEmojiImgs(null).map((e) => e.id));
+
     if (btn) {
-      try { btn.click(); clicked = true; } catch (_) {}
-      await sleep(450);
+      fireHover(btn);                       // 先悬停（大多数情况靠这个展开）
+      try { btn.click(); } catch (_) {}     // 少数情况下是点击
     }
-    let list = collectEmojiImgs();
-    // 面板可能分了多页：再点几次「展开更多 / 下翻」
-    if (list.length === 0) {
-      // 兜底：直接搜所有 douyinpic 小图（不依赖按钮）
-      list = collectEmojiImgs();
+
+    let panel = null;
+    let list = [];
+    // 面板可能延迟出现：分三轮扫描，取并集
+    for (const wait of [250, 500, 900]) {
+      await sleep(wait);
+      panel = findEmojiPanel();
+      const round = collectEmojiImgs(panel || null);
+      const m = new Map(list.map((e) => [e.id, e]));
+      for (const e of round) {
+        const old = m.get(e.id);
+        if (old) old.count = Math.max(old.count, e.count);
+        else m.set(e.id, e);
+      }
+      list = [...m.values()];
+      if (panel && list.length >= 20) break;   // 已经拿到一整格，不用再等
     }
-    if (clicked && btn.isConnected) {
-      try { btn.click(); } catch (_) {}  // 关掉面板，恢复原状
+
+    // 如果既没定位到面板、拿到的也不比原来多，就退化成「全文档 + 差集」
+    if (!panel) {
+      const after = collectEmojiImgs(null);
+      const extra = after.filter((e) => !before.has(e.id));
+      if (extra.length) list = extra;
     }
-    return { ok: true, clicked, count: list.length, list: list.sort((a, b) => b.count - a.count).slice(0, 200) };
+
+    // 把面板收回去（再 hover 一次就是 toggle / mouseout）
+    if (btn && btn.isConnected) {
+      try {
+        btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, view: window }));
+        btn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, view: window }));
+      } catch (_) {}
+    }
+
+    return {
+      ok: true,
+      usedHover: !!btn,
+      panelFound: !!panel,
+      count: list.length,
+      list: list.sort((a, b) => b.count - a.count).slice(0, 300),
+    };
   }
 
   /* ---------------------------------------------------------------- popup 通信 */
